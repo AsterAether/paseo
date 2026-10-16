@@ -6,7 +6,15 @@ import { useHostFeatureAvailability } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { pluginListQueryKey } from "./plugin-list";
 import { pluginRegistry } from "./registry";
-import { syncPluginCatalog } from "./catalog-sync-model";
+import { syncPluginCatalog, type CatalogTrust } from "./catalog-sync-model";
+import { pluginTrustStore } from "./trust-store";
+import { hashClientBundle } from "./bundle-hash";
+
+const trust: CatalogTrust = {
+  hashBundle: hashClientBundle,
+  hydrate: () => pluginTrustStore.hydrate(),
+  subscribe: pluginTrustStore.subscribe,
+};
 
 export function PluginCatalogSync({
   serverId,
@@ -32,6 +40,7 @@ export function PluginCatalogSync({
         onCatalogChanged: () => {
           void queryClient.invalidateQueries({ queryKey: pluginListQueryKey(serverId) });
         },
+        trust,
       }),
     [audio, client, connected, queryClient, serverId, supported],
   );
