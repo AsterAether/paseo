@@ -169,7 +169,9 @@ function PluginPanelBody({ theme }: { theme: PluginTheme }) {
   const { serverId, workspaceId } = workspace;
   const { isInteractive } = usePaneFocus();
   invariant(target.kind === "plugin", "PluginPanel requires plugin target");
-  const plugin = useInstalledPlugin(serverId, target.pluginId);
+  // A plugin may open its panel in another host's workspace: it renders from its own installation.
+  const pluginServerId = target.pluginServerId ?? serverId;
+  const plugin = useInstalledPlugin(pluginServerId, target.pluginId);
   const contribution = resolvePluginWorkspacePanel(plugin, target);
   const workspaceExists = useWorkspaceExists(serverId, workspaceId);
   const agentExists = useSessionStore((state) => {
@@ -188,7 +190,7 @@ function PluginPanelBody({ theme }: { theme: PluginTheme }) {
   const layout = useMemo(() => ({ compact, platform: resolvePluginPlatform() }), [compact]);
   const navigation = usePluginHostNavigation(serverId);
   const openScreen = usePluginOpenScreen(plugin);
-  const decision = usePluginExecutionDecision(serverId, target.pluginId);
+  const decision = usePluginExecutionDecision(pluginServerId, target.pluginId);
   const targetIdentity = target.context === "agent" ? target.agentId : workspaceId;
   const occurrenceContext = useMemo(
     () => ({
@@ -202,7 +204,7 @@ function PluginPanelBody({ theme }: { theme: PluginTheme }) {
     return <PluginPanelUnavailable />;
   }
   if (decision === "declined") {
-    return <BlockedPluginState serverId={serverId} pluginId={target.pluginId} />;
+    return <BlockedPluginState serverId={pluginServerId} pluginId={target.pluginId} />;
   }
   if (!plugin || !contribution) {
     return <PluginPanelUnavailable />;
@@ -260,8 +262,9 @@ function usePluginPanelDescriptor(
   context: { serverId: string },
 ): PanelDescriptor {
   const { t } = useTranslation();
-  const plugin = useInstalledPlugin(context.serverId, target.pluginId);
-  const decision = usePluginExecutionDecision(context.serverId, target.pluginId);
+  const pluginServerId = target.pluginServerId ?? context.serverId;
+  const plugin = useInstalledPlugin(pluginServerId, target.pluginId);
+  const decision = usePluginExecutionDecision(pluginServerId, target.pluginId);
   const { label, tooltip, panel } = resolvePluginPanelPresentation(plugin, target, decision, t);
   return {
     label,
