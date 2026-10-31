@@ -18,7 +18,7 @@ import Form from "lucide-react-native/icons/form";
 import Link from "lucide-react-native/icons/link";
 import Link2 from "lucide-react-native/icons/link-2";
 import type { HostProfile } from "@/types/host-connection";
-import { useHosts, useHostMutations } from "@/runtime/host-runtime";
+import { HostIdentityChangedError, useHosts, useHostMutations } from "@/runtime/host-runtime";
 import type { AddHostSession } from "./model";
 import { buildConnectionFailureCopy } from "@/components/connection-failure-copy";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
@@ -310,6 +310,10 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: A
           return;
         }
         case "failed": {
+          if (outcome.error instanceof HostIdentityChangedError) {
+            setErrorMessage(outcome.error.message);
+            return;
+          }
           const message = describeFailure(connection, outcome.error);
           setErrorMessage(message);
           if (connection.kind === "direct" && !isMobile) {
