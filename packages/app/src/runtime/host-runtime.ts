@@ -82,6 +82,7 @@ import {
   getDesktopBrowserHostRegistration,
   mountBrowserAutomationDaemonClientHandler,
 } from "@/desktop/browser/automation/handler";
+import { browserAutomationConsentStore } from "@/runtime/browser-automation-consent";
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
 import {
   applyFailedStartupSettings,
@@ -575,19 +576,47 @@ function probeIntervalForConnection(
   return PROBE_MAX_BACKOFF_MS;
 }
 
+/**
+ * Decides whether the app advertises the `browserHost` capability and mounts
+ * the browser-automation handler for a host. The desktop browser being
+ * available is necessary but not sufficient: the user must also have opted this
+ * host in (default OFF). Keep this pure so the advertise/mount gate is testable
+ * without the whole `createDefaultDeps` closure.
+ */
+export function shouldEnableBrowserAutomation(input: {
+  available: boolean;
+  consented: boolean;
+}): boolean {
+  return input.available && input.consented;
+}
+
 function createDefaultDeps(
   resolveOrigin: (serverId: string) => DaemonClient | null = () => null,
 ): HostRuntimeControllerDeps {
   const browserHostRegistration = getDesktopBrowserHostRegistration();
-  const appCapabilities = browserHostRegistration
-    ? { [CLIENT_CAPS.browserHost]: browserHostRegistration }
-    : {};
+  // Load persisted per-host consent once so the synchronous gate below reflects
+  // it. Until hydration completes every host reads as not-allowed, which is the
+  // safe default; hydration notifies subscribers, so a persisted grant then
+  // registers on live connections (see mountClientHandlers).
+  void browserAutomationConsentStore.hydrate();
+  // Built fresh per host/connection because consent is per host and may change.
+  // Daemons before v0.8.0 register the browser host from this handshake
+  // capability, so it is advertised only for hosts opted in at connect time.
+  const browserAutomationCapabilitiesForHost = (serverId: string) =>
+    browserHostRegistration &&
+    shouldEnableBrowserAutomation({
+      available: browserHostRegistration !== null,
+      consented: browserAutomationConsentStore.isAllowed(serverId),
+    })
+      ? { [CLIENT_CAPS.browserHost]: browserHostRegistration }
+      : undefined;
 
   return {
     createClient: ({ host, connection, clientId, runtimeGeneration }) => {
       const desktopTransportFactory = createDesktopDaemonTransportFactory();
       const webSocketConfig = { webSocketFactory: createAppWebSocketFactory() };
       const appIdentity = resolveAppClientIdentity();
+      const appCapabilities = { ...browserAutomationCapabilitiesForHost(host.serverId) };
       const base = {
         suppressSendErrors: true,
         clientId,
@@ -697,7 +726,7 @@ function createDefaultDeps(
         localCredential: () =>
           readDesktopManagedLocalCredential({ serverId: host.serverId, connection }),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-        capabilities: appCapabilities,
+        capabilities: { ...browserAutomationCapabilitiesForHost(host.serverId) },
         trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
         createPluginClientBundleStore: createHostPluginClientBundleStore,
       });
@@ -712,13 +741,31 @@ function createDefaultDeps(
       if (!browserHostRegistration) {
         return unmountServerData;
       }
-      const unmountBrowserAutomation = mountBrowserAutomationDaemonClientHandler(
-        client,
-        browserHostRegistration,
-        { serverId: host.serverId },
-      );
+      // The browser host registration and its handler exist only while this host
+      // is opted in: a grant registers on the live connection, a revoke releases
+      // the registration so the daemon stops routing browser commands here.
+      let unmountBrowserAutomation: (() => void) | null = null;
+      const syncBrowserAutomation = () => {
+        const allowed = shouldEnableBrowserAutomation({
+          available: browserHostRegistration !== null,
+          consented: browserAutomationConsentStore.isAllowed(host.serverId),
+        });
+        if (allowed && !unmountBrowserAutomation) {
+          unmountBrowserAutomation = mountBrowserAutomationDaemonClientHandler(
+            client,
+            browserHostRegistration,
+            { serverId: host.serverId },
+          );
+        } else if (!allowed && unmountBrowserAutomation) {
+          unmountBrowserAutomation();
+          unmountBrowserAutomation = null;
+        }
+      };
+      syncBrowserAutomation();
+      const unsubscribeConsent = browserAutomationConsentStore.subscribe(syncBrowserAutomation);
       return () => {
-        unmountBrowserAutomation();
+        unsubscribeConsent();
+        unmountBrowserAutomation?.();
         unmountServerData();
       };
     },
