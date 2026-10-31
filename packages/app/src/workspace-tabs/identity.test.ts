@@ -251,4 +251,21 @@ describe("plugin panel tab identity", () => {
       pr1b && buildDeterministicWorkspaceTabId(pr1b),
     );
   });
+
+  it("keeps the rendering host apart from the workspace's own plugin", () => {
+    const own = {
+      kind: "plugin",
+      pluginId: "review",
+      panelId: "details",
+      context: "workspace",
+    } as const;
+    const routed = { ...own, pluginServerId: " host-a " };
+
+    expect(normalizeWorkspaceTabTarget(routed)).toEqual({ ...own, pluginServerId: "host-a" });
+    expect(normalizeWorkspaceTabTarget({ ...own, pluginServerId: " " })).toEqual(own);
+    expect(workspaceTabTargetsEqual(own, { ...own, pluginServerId: "host-a" })).toBe(false);
+    expect(buildDeterministicWorkspaceTabId({ ...own, pluginServerId: "host-a" })).toBe(
+      "plugin_workspace_6_review_7_details_6_host-a",
+    );
+  });
 });
