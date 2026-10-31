@@ -63,6 +63,7 @@ import type { Theme } from "@/styles/theme";
 import { useProviderIcon } from "@/components/provider-icons";
 import { BrowserToolsRow } from "./browser-tools-card";
 import { HostPaseoToolsRow } from "./paseo-tools-card";
+import { BrowserAutomationConsentRow } from "./browser-automation-consent-card";
 import { RestartRecoveryRow } from "./restart-recovery-card";
 import { IdleRuntimeCleanupRow } from "./idle-runtime-cleanup-card";
 import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
@@ -263,6 +264,7 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
             <SettingsCard testID="host-page-inject-mcp-card">
               <HostPaseoToolsRow serverId={serverId} />
               <BrowserToolsRow serverId={serverId} />
+              <BrowserAutomationConsentRow serverId={serverId} />
             </SettingsCard>
           </SettingsSection>
         </>
