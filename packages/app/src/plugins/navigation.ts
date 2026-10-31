@@ -84,6 +84,8 @@ export function createPluginNavigation(
   input: {
     serverId: string;
     workspaceId: string | null;
+    /** The installation's host, when its panels open in another host's workspace. */
+    pluginServerId?: string;
   },
   deps?: {
     navigate?: (route: PluginNavigationRoute) => void;
@@ -93,6 +95,10 @@ export function createPluginNavigation(
   const { serverId, workspaceId } = input;
   const navigate = deps?.navigate;
   const rememberHost = deps?.rememberHost;
+  const owner =
+    input.pluginServerId && input.pluginServerId !== serverId
+      ? { pluginServerId: input.pluginServerId }
+      : {};
   function placement(location: PluginPanelLocation) {
     if (location !== "explorer") return undefined;
     if (!workspaceId) throw new Error("No active workspace");
@@ -130,6 +136,7 @@ export function createPluginNavigation(
           kind: "plugin",
           pluginId,
           panelId,
+          ...owner,
           context: "workspace",
           ...(resolved?.params !== undefined ? { params: resolved.params } : {}),
           ...(resolved?.identityKey !== undefined ? { identityKey: resolved.identityKey } : {}),
@@ -146,6 +153,7 @@ export function createPluginNavigation(
           kind: "plugin",
           pluginId,
           panelId,
+          ...owner,
           context: "agent",
           agentId,
           ...(resolved?.params !== undefined ? { params: resolved.params } : {}),
