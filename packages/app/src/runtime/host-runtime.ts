@@ -126,6 +126,7 @@ import {
   getDesktopBrowserHostRegistration,
   mountBrowserAutomationDaemonClientHandler,
 } from "@/desktop/browser/automation/handler";
+import { browserAutomationConsentStore } from "@/runtime/browser-automation-consent";
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
 import {
   applyFailedStartupSettings,
@@ -839,12 +840,34 @@ export function buildRuntimeClientConfig(input: {
   });
 }
 
+/**
+ * Decides whether the app advertises the `browserHost` capability and mounts
+ * the browser-automation handler for a host. The desktop browser being
+ * available is necessary but not sufficient: the user must also have opted this
+ * host in (default OFF). Keep this pure so the advertise/mount gate is testable
+ * without the whole `createDefaultDeps` closure.
+ */
+export function shouldEnableBrowserAutomation(input: {
+  available: boolean;
+  consented: boolean;
+}): boolean {
+  return input.available && input.consented;
+}
+
 function createDefaultDeps(
   resolveOrigin: (serverId: string) => DaemonClient | null = () => null,
   createSyncPersistence?: (getServerId: () => string | undefined) => SyncPersistence,
 ): HostRuntimeControllerDeps {
   const browserHostRegistration = getDesktopBrowserHostRegistration();
-  const appCapabilities = {
+  // Load persisted per-host consent once so the synchronous gate below reflects
+  // it. Until hydration completes every host reads as not-allowed, which is the
+  // safe default; hydration notifies subscribers, so a persisted grant then
+  // registers on live connections (see mountClientHandlers).
+  void browserAutomationConsentStore.hydrate();
+  // Built fresh per host/connection because browser consent is per host and may change.
+  // Daemons before v0.8.0 register the browser host from this handshake
+  // capability, so it is advertised only for hosts opted in at connect time.
+  const appCapabilitiesForHost = (serverId: string) => ({
     // The app lists, opens and resumes workspaces that belong to no project.
     [CLIENT_CAPS.projectlessWorkspaces]: true,
     // The app inspects before archiving and confirms the host's warnings, so the host may block an
@@ -852,8 +875,14 @@ function createDefaultDeps(
     [CLIENT_CAPS.workspaceArchiveWarnings]: true,
     // The app filters archivedAt in provider-store selectors and hydrates archived tabs from timeline.get.
     [CLIENT_CAPS.providerSubagentArchive]: true,
-    ...(browserHostRegistration ? { [CLIENT_CAPS.browserHost]: browserHostRegistration } : {}),
-  };
+    ...(browserHostRegistration &&
+    shouldEnableBrowserAutomation({
+      available: browserHostRegistration !== null,
+      consented: browserAutomationConsentStore.isAllowed(serverId),
+    })
+      ? { [CLIENT_CAPS.browserHost]: browserHostRegistration }
+      : {}),
+  });
 
   const getConnectedOrigin = (serverId: string): DaemonClient => {
     const origin = resolveOrigin(serverId);
@@ -869,7 +898,7 @@ function createDefaultDeps(
           connection,
           clientId,
           runtimeGeneration,
-          capabilities: appCapabilities,
+          capabilities: appCapabilitiesForHost(host.serverId),
           ...(createSyncPersistence
             ? { syncPersistence: createSyncPersistence(getServerId ?? (() => host.serverId)) }
             : {}),
@@ -885,7 +914,7 @@ function createDefaultDeps(
           await buildRoutedProbeClientConfig({
             getOrigin: () => getConnectedOrigin(connection.originServerId),
             serverId: host.serverId,
-            capabilities: appCapabilities,
+            capabilities: appCapabilitiesForHost(host.serverId),
             trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
             ...(createSyncPersistence
               ? { syncPersistence: createSyncPersistence(getServerId ?? (() => host.serverId)) }
@@ -909,7 +938,7 @@ function createDefaultDeps(
           ...(acceptServerId ? { acceptServerId } : {}),
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),
           ...(signal ? { signal } : {}),
-          capabilities: appCapabilities,
+          capabilities: appCapabilitiesForHost(host.serverId),
           trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
           createPluginClientBundleStore: createHostPluginClientBundleStore,
           ...(createSyncPersistence ? { createSyncPersistence } : {}),
@@ -927,13 +956,31 @@ function createDefaultDeps(
       if (!browserHostRegistration) {
         return unmountPushRouter;
       }
-      const unmountBrowserAutomation = mountBrowserAutomationDaemonClientHandler(
-        client,
-        browserHostRegistration,
-        { serverId: host.serverId },
-      );
+      // The browser host registration and its handler exist only while this host
+      // is opted in: a grant registers on the live connection, a revoke releases
+      // the registration so the daemon stops routing browser commands here.
+      let unmountBrowserAutomation: (() => void) | null = null;
+      const syncBrowserAutomation = () => {
+        const allowed = shouldEnableBrowserAutomation({
+          available: browserHostRegistration !== null,
+          consented: browserAutomationConsentStore.isAllowed(host.serverId),
+        });
+        if (allowed && !unmountBrowserAutomation) {
+          unmountBrowserAutomation = mountBrowserAutomationDaemonClientHandler(
+            client,
+            browserHostRegistration,
+            { serverId: host.serverId },
+          );
+        } else if (!allowed && unmountBrowserAutomation) {
+          unmountBrowserAutomation();
+          unmountBrowserAutomation = null;
+        }
+      };
+      syncBrowserAutomation();
+      const unsubscribeConsent = browserAutomationConsentStore.subscribe(syncBrowserAutomation);
       return () => {
-        unmountBrowserAutomation();
+        unsubscribeConsent();
+        unmountBrowserAutomation?.();
         unmountPushRouter();
       };
     },
