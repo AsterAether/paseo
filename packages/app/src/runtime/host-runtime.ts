@@ -42,6 +42,7 @@ import {
   pinRelayProtectedSecurityInProfiles,
   readHostRegistry,
   upsertHostConnectionInProfiles,
+  hostHasConnection,
   registryHasConnection,
   relayConnectionFromOffer,
   writeHostRegistry,
@@ -206,7 +207,9 @@ async function settlePairing(
   try {
     return await attempt();
   } catch (error) {
-    if (signal?.aborted) return { status: "cancelled" };
+    if (signal?.aborted || error instanceof HostConnectionDeclinedError) {
+      return { status: "cancelled" };
+    }
     const rejection = getConnectionHelloRejection(error);
     if (!rejection) return { status: "failed", error };
     const status = canRecoverWithPassword(rejection) ? "password_required" : "refused";
@@ -294,6 +297,24 @@ function hashForLog(value: string): string {
     hash = (hash * 31 + value.charCodeAt(index)) | 0;
   }
   return `h_${Math.abs(hash).toString(16)}`;
+}
+
+/** The user declined adding an address to the saved host whose server id it reports. */
+export class HostConnectionDeclinedError extends Error {
+  constructor() {
+    super("Connection not added.");
+    this.name = "HostConnectionDeclinedError";
+  }
+}
+
+/** An address saved as one host now reports a different server id. */
+export class HostIdentityChangedError extends Error {
+  constructor(endpoint: string, savedLabel: string, reportedServerId: string) {
+    super(
+      `${endpoint} is saved as ${savedLabel} but now reports server id ${reportedServerId}. Remove ${savedLabel} first if this address really is a different host.`,
+    );
+    this.name = "HostIdentityChangedError";
+  }
 }
 
 /** A daemon identity that negotiated protected relay security. */
@@ -2923,6 +2944,12 @@ export class HostRuntimeStore {
     timeoutMs?: number;
     signal?: AbortSignal;
     acceptServerId?: DaemonClientConfig["acceptServerId"];
+    /**
+     * Set when the user typed the address. The server id it reports is only a
+     * claim, so joining a saved host asks first. Bootstrap probes of addresses
+     * the operator configured leave it unset.
+     */
+    claimedBy?: { endpoint: string; approvedServerIds?: ReadonlySet<string> };
   }): Promise<{ profile: HostProfile; serverId: string; hostname: string | null }> {
     if (input.connection.type === "relay") {
       throw new Error("Cannot probe a relay connection without a server id.");
@@ -2937,6 +2964,7 @@ export class HostRuntimeStore {
       timeoutMs: input.timeoutMs,
       signal: input.signal,
       acceptServerId: input.acceptServerId,
+      claimedBy: input.claimedBy,
     });
   }
 
@@ -2957,6 +2985,7 @@ export class HostRuntimeStore {
     timeoutMs?: number;
     signal?: AbortSignal;
     acceptServerId?: DaemonClientConfig["acceptServerId"];
+    claimedBy?: { endpoint: string; approvedServerIds?: ReadonlySet<string> };
   }): Promise<{ profile: HostProfile; serverId: string; hostname: string | null }> {
     const { connection, invite, password, signal, acceptServerId } = input;
     const probeHost: HostProfile = {
@@ -2981,6 +3010,20 @@ export class HostRuntimeStore {
     });
     const serverId = input.serverId || probe.serverId;
     const savedPassword = admittedWithoutCheckingPassword(probe.client) ? undefined : password;
+    if (input.claimedBy) {
+      try {
+        await this.confirmClaimedServerId({
+          serverId,
+          connection: input.connection,
+          endpoint: input.claimedBy.endpoint,
+          approvedServerIds: input.claimedBy.approvedServerIds,
+          signal,
+        });
+      } catch (error) {
+        await probe.client.close().catch(() => undefined);
+        throw error;
+      }
+    }
     const profile = await this.upsertHostConnection({
       serverId,
       label: input.label ?? probe.hostname ?? undefined,
@@ -2991,6 +3034,31 @@ export class HostRuntimeStore {
     return { profile, serverId, hostname: probe.hostname };
   }
 
+  private async confirmClaimedServerId(input: {
+    serverId: string;
+    connection: HostConnection;
+    endpoint: string;
+    approvedServerIds?: ReadonlySet<string>;
+    signal?: AbortSignal;
+  }): Promise<void> {
+    await this.loadRegistry();
+    const savedAs = this.hosts.find(
+      (host) => host.serverId !== input.serverId && hostHasConnection(host, input.connection),
+    );
+    if (savedAs) {
+      throw new HostIdentityChangedError(input.endpoint, savedAs.label, input.serverId);
+    }
+    if (input.approvedServerIds?.has(input.serverId)) return;
+    const approved = await this.hostConfirmations.confirmConnection({
+      serverId: input.serverId,
+      connection: input.connection,
+      endpoint: input.endpoint,
+      savedHosts: this.hosts,
+      signal: input.signal,
+    });
+    if (!approved) throw new HostConnectionDeclinedError();
+  }
+
   async probeAndUpsertDirectConnection(input: {
     endpoint: string;
     useTls?: boolean;
@@ -2999,6 +3067,7 @@ export class HostRuntimeStore {
     label?: string;
     signal?: AbortSignal;
     acceptServerId?: DaemonClientConfig["acceptServerId"];
+    approvedServerIds?: ReadonlySet<string>;
   }): Promise<{ profile: HostProfile; serverId: string; hostname: string | null }> {
     const endpoint = normalizeHostPort(input.endpoint);
     const password = input.password?.trim();
@@ -3013,6 +3082,10 @@ export class HostRuntimeStore {
         type: "directTcp",
         endpoint,
         useTls: input.useTls ?? false,
+      },
+      claimedBy: {
+        endpoint,
+        ...(input.approvedServerIds ? { approvedServerIds: input.approvedServerIds } : {}),
       },
     });
   }
@@ -3030,6 +3103,7 @@ export class HostRuntimeStore {
       // set-password` keeps what it reads), so whitespace is significant here.
       password: input.password ? input.password : undefined,
       connection: createRemoteSshHostConnection(input),
+      claimedBy: { endpoint: input.host },
     });
   }
 
@@ -3079,6 +3153,7 @@ export class HostRuntimeStore {
         invite,
         password,
         signal,
+        approvedServerIds: approved,
         acceptServerId: (serverId) => {
           if (approved.has(serverId)) return true;
           savedHost = this.hosts.find((host) => host.serverId === serverId);
@@ -3589,15 +3664,27 @@ export class HostRuntimeStore {
       if (this.hostObservations.get(serverId)?.client !== client) return;
       for (const target of directory.hosts) {
         if (!target.serverId || target.serverId === serverId) continue;
+        // The origin names each target's server id and carries all of its traffic, so a
+        // listed target never joins a saved host: that would hand the origin the saved
+        // host's identity, approvals and local-only actions.
+        const routed: HostConnection = {
+          id: `via:${serverId}`,
+          type: "routed",
+          originServerId: serverId,
+        };
+        const saved = this.hosts.find((candidate) => candidate.serverId === target.serverId);
+        if (saved && !hostHasConnection(saved, routed)) {
+          console.warn("[HostRuntime] ignoring routed host that claims a saved host", {
+            origin: serverId,
+            target: target.serverId,
+          });
+          continue;
+        }
         const { profiles: next } = upsertHostConnectionInProfiles({
           profiles: this.hosts,
           serverId: target.serverId,
           label: target.label ?? undefined,
-          connection: {
-            id: `via:${serverId}`,
-            type: "routed",
-            originServerId: serverId,
-          },
+          connection: routed,
         });
         if (next !== this.hosts) {
           this.setHostsAndSync(next);
@@ -4208,6 +4295,15 @@ export function useHostRemovalRevokesAccess(serverId: string): boolean {
     (onStoreChange) => store.subscribe(serverId, onStoreChange),
     read,
     read,
+  );
+}
+
+export function useHostRuntimeActiveConnectionId(serverId: string): string | null {
+  const store = useHostRuntimeStore();
+  return useSyncExternalStore(
+    (onStoreChange) => store.subscribe(serverId, onStoreChange),
+    () => store.getSnapshot(serverId)?.activeConnectionId ?? null,
+    () => store.getSnapshot(serverId)?.activeConnectionId ?? null,
   );
 }
 

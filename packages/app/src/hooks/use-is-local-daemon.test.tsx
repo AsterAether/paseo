@@ -79,7 +79,8 @@ describe("local daemon identity", () => {
     expect(result.current).toEqual({
       state: { status: "resolved", serverId: "srv_local" },
       serverId: "srv_local",
-      isLocal: true,
+      // Without an active connection on the desktop daemon's listen address, a host is not local.
+      isLocal: false,
       isConfirmedNotLocal: false,
     });
   });
@@ -118,7 +119,8 @@ describe("local daemon identity", () => {
     expect(result.current).toEqual({
       state: { status: "resolved", serverId: "srv_local" },
       serverId: "srv_local",
-      isLocal: true,
+      // A stopped daemon has no active local listen connection.
+      isLocal: false,
       isConfirmedNotLocal: false,
     });
   });

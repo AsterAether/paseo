@@ -3,6 +3,7 @@ import {
   findReplacedRelayKey,
   hostHasConnection,
   relayConnectionFromOffer,
+  type HostConnection,
   type HostProfile,
 } from "@/types/host-connection";
 
@@ -23,9 +24,10 @@ type ReplaceLoginQuestion = { kind: "replaceLogin"; savedLabel: string } & (
 /**
  * The question shown before a pairing link adds a host that is not saved,
  * adds or changes a route to a saved host, replaces a saved host's daemon
- * key, or, when the link was opened or scanned, replaces a saved host's login.
- * Fingerprints are grouped daemon public keys the user can compare with the one
- * their daemon shows.
+ * key, or, when the link was opened or scanned, replaces a saved host's login;
+ * or before an address the user added joins a saved host because it reports
+ * that host's server id. Fingerprints are grouped daemon public keys the user
+ * can compare with the one their daemon shows.
  */
 type HostConfirmationQuestion = { serverId: string } & (
   | ({ kind: "newHost" } & RelayLinkDetails)
@@ -34,6 +36,8 @@ type HostConfirmationQuestion = { serverId: string } & (
   | ReplaceLoginQuestion
   /** The saved host uses a different relay key. Approving replaces it and clears the saved password. */
   | ({ kind: "keyChanged"; savedLabel: string; savedKeyFingerprint: string } & RelayLinkDetails)
+  /** An address the user added reports a saved host's server id. */
+  | { kind: "addedConnection"; savedLabel: string; endpoint: string }
 );
 
 export type HostConfirmationRequest = HostConfirmationQuestion & {
@@ -58,8 +62,8 @@ interface PendingConfirmation {
 
 /**
  * Owns the one host confirmation the app is waiting on. The host runtime asks
- * through `confirmLink` and `confirmDirectLogin`; the view reads `getPending` and
- * replies with `answer`.
+ * through `confirmLink`, `confirmDirectLogin`, and `confirmConnection`; the
+ * view reads `getPending` and replies with `answer`.
  * A question waits until it is answered, whether or not a view is showing it.
  */
 export class HostConfirmations {
@@ -116,6 +120,34 @@ export class HostConfirmations {
     return this.askUntilAborted(
       { kind: "replaceLogin", serverId, savedLabel, directEndpoint },
       signal,
+    );
+  }
+
+  /**
+   * A direct or SSH address reports its own server id, and nothing proves it.
+   * Resolves true without asking when no saved host has that id, or the saved
+   * host already holds this connection; otherwise asks before the address joins
+   * the saved host, its approvals and its local-only actions.
+   */
+  confirmConnection(input: {
+    serverId: string;
+    connection: HostConnection;
+    endpoint: string;
+    savedHosts: HostProfile[];
+    signal?: AbortSignal;
+  }): Promise<boolean> {
+    const savedHost = input.savedHosts.find((host) => host.serverId === input.serverId);
+    if (!savedHost || hostHasConnection(savedHost, input.connection)) {
+      return Promise.resolve(!input.signal?.aborted);
+    }
+    return this.askUntilAborted(
+      {
+        kind: "addedConnection",
+        serverId: input.serverId,
+        savedLabel: savedHost.label,
+        endpoint: input.endpoint,
+      },
+      input.signal,
     );
   }
 

@@ -16,12 +16,10 @@ export function HostConfirmationSheet() {
 
   const cancel = useCallback(() => answer(false), [answer]);
   const connect = useCallback(() => answer(true), [answer]);
-  const keyChanged = pending?.kind === "keyChanged";
-  const replacesLogin = pending?.kind === "replaceLogin";
-  const header = useMemo<SheetHeader>(
-    () => ({ title: questionTitle(pending?.kind, t) }),
-    [pending?.kind, t],
-  );
+  const kind = pending?.kind;
+  const keyChanged = kind === "keyChanged";
+  const replacesLogin = kind === "replaceLogin";
+  const header = useMemo<SheetHeader>(() => ({ title: questionTitle(kind, t) }), [kind, t]);
 
   if (!pending) return null;
 
@@ -74,6 +72,13 @@ export function HostConfirmationSheet() {
             testID="host-confirmation-address"
           />
         ) : null}
+        {"endpoint" in pending ? (
+          <DetailRow
+            label={t("pairing.hostConfirmation.endpointLabel")}
+            value={pending.endpoint}
+            testID="host-confirmation-endpoint"
+          />
+        ) : null}
       </SettingsCard>
       {keyChanged ? (
         <Text style={styles.confirmText}>
@@ -116,9 +121,7 @@ export function HostConfirmationSheet() {
               onPress={connect}
               testID="host-confirmation-connect"
             >
-              {replacesLogin
-                ? t("pairing.hostConfirmation.replaceLogin.replace")
-                : t("pairing.hostConfirmation.connect")}
+              {confirmActionLabel(kind, t)}
             </Button>
           </>
         )}
@@ -127,9 +130,19 @@ export function HostConfirmationSheet() {
   );
 }
 
+function confirmActionLabel(
+  kind: HostConfirmationRequest["kind"] | undefined,
+  t: TFunction,
+): string {
+  if (kind === "replaceLogin") return t("pairing.hostConfirmation.replaceLogin.replace");
+  if (kind === "addedConnection") return t("pairing.hostConfirmation.addConnection");
+  return t("pairing.hostConfirmation.connect");
+}
+
 function questionTitle(kind: HostConfirmationRequest["kind"] | undefined, t: TFunction): string {
   if (kind === "keyChanged") return t("pairing.hostConfirmation.keyChanged.title");
   if (kind === "replaceLogin") return t("pairing.hostConfirmation.replaceLogin.title");
+  if (kind === "addedConnection") return t("pairing.hostConfirmation.titleAddedConnection");
   return t("pairing.hostConfirmation.title");
 }
 
@@ -139,6 +152,9 @@ function describeRequest(request: HostConfirmationRequest, t: TFunction): string
   }
   if (request.kind === "replaceLogin") {
     return t("pairing.hostConfirmation.replaceLogin.description", { label: request.savedLabel });
+  }
+  if (request.kind === "addedConnection") {
+    return t("pairing.hostConfirmation.descriptionAddedConnection", { host: request.savedLabel });
   }
   if (request.kind === "changedConnection") {
     return t("pairing.hostConfirmation.descriptionChanged");
