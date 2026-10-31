@@ -16,65 +16,83 @@ export function HostConfirmationSheet() {
 
   const cancel = useCallback(() => answer(false), [answer]);
   const connect = useCallback(() => answer(true), [answer]);
-  const keyChanged = pending?.kind === "keyChanged";
-  const header = useMemo<SheetHeader>(
-    () => ({
-      title: keyChanged
-        ? t("pairing.hostConfirmation.keyChanged.title")
-        : t("pairing.hostConfirmation.title"),
-    }),
-    [keyChanged, t],
-  );
+  const kind = pending?.kind;
+  const keyChanged = kind === "keyChanged";
+  const addedConnection = kind === "addedConnection";
+  const header = useMemo<SheetHeader>(() => ({ title: sheetTitle(kind, t) }), [kind, t]);
 
   if (!pending) return null;
 
   return (
     <AdaptiveModalSheet header={header} visible onClose={cancel} testID="host-confirmation">
-      <Text style={styles.confirmText}>{describeRequest(pending, t)}</Text>
-      <View style={settingsStyles.card}>
-        {pending.kind === "newHost" ? (
-          <DetailRow
-            label={t("pairing.hostConfirmation.hostLabel")}
-            value={pending.serverId}
-            testID="host-confirmation-server-id"
-          />
-        ) : (
-          <DetailRow
-            label={t("pairing.hostConfirmation.savedHostLabel")}
-            value={formatSavedHost(pending.savedLabel, pending.serverId)}
-            testID="host-confirmation-saved-host"
-          />
-        )}
-        {pending.kind === "keyChanged" ? (
-          <>
+      {pending.kind === "addedConnection" ? (
+        <>
+          <Text style={styles.confirmText}>
+            {t("pairing.hostConfirmation.descriptionAddedConnection", { host: pending.hostLabel })}
+          </Text>
+          <View style={settingsStyles.card}>
             <DetailRow
-              label={t("pairing.hostConfirmation.keyChanged.savedKeyLabel")}
-              value={pending.savedKeyFingerprint}
-              testID="host-confirmation-saved-fingerprint"
-              showBorder
+              label={t("pairing.hostConfirmation.savedHostLabel")}
+              value={formatSavedHost(pending.hostLabel, pending.serverId)}
+              testID="host-confirmation-saved-host"
             />
             <DetailRow
-              label={t("pairing.hostConfirmation.keyChanged.newKeyLabel")}
-              value={pending.keyFingerprint}
-              testID="host-confirmation-fingerprint"
+              label={t("pairing.hostConfirmation.endpointLabel")}
+              value={pending.endpoint}
+              testID="host-confirmation-endpoint"
               showBorder
             />
-          </>
-        ) : (
-          <DetailRow
-            label={t("pairing.hostConfirmation.fingerprintLabel")}
-            value={pending.keyFingerprint}
-            testID="host-confirmation-fingerprint"
-            showBorder
-          />
-        )}
-        <DetailRow
-          label={t("pairing.hostConfirmation.relayLabel")}
-          value={pending.relayEndpoint}
-          testID="host-confirmation-relay"
-          showBorder
-        />
-      </View>
+          </View>
+        </>
+      ) : (
+        <>
+          <Text style={styles.confirmText}>{describeRequest(pending, t)}</Text>
+          <View style={settingsStyles.card}>
+            {pending.kind === "newHost" ? (
+              <DetailRow
+                label={t("pairing.hostConfirmation.hostLabel")}
+                value={pending.serverId}
+                testID="host-confirmation-server-id"
+              />
+            ) : (
+              <DetailRow
+                label={t("pairing.hostConfirmation.savedHostLabel")}
+                value={formatSavedHost(pending.savedLabel, pending.serverId)}
+                testID="host-confirmation-saved-host"
+              />
+            )}
+            {pending.kind === "keyChanged" ? (
+              <>
+                <DetailRow
+                  label={t("pairing.hostConfirmation.keyChanged.savedKeyLabel")}
+                  value={pending.savedKeyFingerprint}
+                  testID="host-confirmation-saved-fingerprint"
+                  showBorder
+                />
+                <DetailRow
+                  label={t("pairing.hostConfirmation.keyChanged.newKeyLabel")}
+                  value={pending.keyFingerprint}
+                  testID="host-confirmation-fingerprint"
+                  showBorder
+                />
+              </>
+            ) : (
+              <DetailRow
+                label={t("pairing.hostConfirmation.fingerprintLabel")}
+                value={pending.keyFingerprint}
+                testID="host-confirmation-fingerprint"
+                showBorder
+              />
+            )}
+            <DetailRow
+              label={t("pairing.hostConfirmation.relayLabel")}
+              value={pending.relayEndpoint}
+              testID="host-confirmation-relay"
+              showBorder
+            />
+          </View>
+        </>
+      )}
       {keyChanged ? (
         <Text style={styles.confirmText}>
           {t("pairing.hostConfirmation.keyChanged.passwordNote")}
@@ -116,13 +134,21 @@ export function HostConfirmationSheet() {
               onPress={connect}
               testID="host-confirmation-connect"
             >
-              {t("pairing.hostConfirmation.connect")}
+              {addedConnection
+                ? t("pairing.hostConfirmation.addConnection")
+                : t("pairing.hostConfirmation.connect")}
             </Button>
           </>
         )}
       </View>
     </AdaptiveModalSheet>
   );
+}
+
+function sheetTitle(kind: HostConfirmationRequest["kind"] | undefined, t: TFunction): string {
+  if (kind === "keyChanged") return t("pairing.hostConfirmation.keyChanged.title");
+  if (kind === "addedConnection") return t("pairing.hostConfirmation.titleAddedConnection");
+  return t("pairing.hostConfirmation.title");
 }
 
 function describeRequest(request: HostConfirmationRequest, t: TFunction): string {
