@@ -3,16 +3,18 @@ import {
   findReplacedRelayKey,
   hostHasConnection,
   relayConnectionFromOffer,
+  type HostConnection,
   type HostProfile,
 } from "@/types/host-connection";
 
 /**
  * The question shown before a pairing link adds a host that is not saved,
  * adds or changes a route to a saved host, or replaces a saved host's daemon
- * key. Fingerprints are grouped daemon public keys the user can compare with
- * the one their daemon shows.
+ * key; or before an address the user added joins a saved host because it
+ * reports that host's server id. Fingerprints are grouped daemon public keys
+ * the user can compare with the one their daemon shows.
  */
-type HostConfirmationQuestion = {
+type LinkQuestion = {
   serverId: string;
   /** Fingerprint of the key in the link. */
   keyFingerprint: string;
@@ -24,6 +26,17 @@ type HostConfirmationQuestion = {
   /** The saved host uses a different relay key. Approving replaces it and clears the saved password. */
   | { kind: "keyChanged"; savedLabel: string; savedKeyFingerprint: string }
 );
+
+interface AddedConnectionQuestion {
+  kind: "addedConnection";
+  serverId: string;
+  /** Label of the saved host the address claims to be. */
+  hostLabel: string;
+  /** The address being added, as the user entered it. */
+  endpoint: string;
+}
+
+type HostConfirmationQuestion = LinkQuestion | AddedConnectionQuestion;
 
 export type HostConfirmationRequest = HostConfirmationQuestion & {
   /** Identifies this question, so an answer shown for it never answers a newer one. */
@@ -72,6 +85,29 @@ export class HostConfirmations {
     return this.ask({ ...question, id: this.nextRequestId++ });
   }
 
+  /**
+   * A direct or SSH address reports its own server id, and nothing proves it.
+   * Resolves true without asking when no saved host has that id, or the saved
+   * host already holds this connection; otherwise asks before the address joins
+   * the saved host, its approvals and its local-only actions.
+   */
+  confirmConnection(input: {
+    serverId: string;
+    connection: HostConnection;
+    endpoint: string;
+    savedHosts: HostProfile[];
+  }): Promise<boolean> {
+    const savedHost = input.savedHosts.find((host) => host.serverId === input.serverId);
+    if (!savedHost || hostHasConnection(savedHost, input.connection)) return Promise.resolve(true);
+    return this.ask({
+      id: this.nextRequestId++,
+      serverId: input.serverId,
+      hostLabel: savedHost.label,
+      endpoint: input.endpoint,
+      kind: "addedConnection",
+    });
+  }
+
   private ask(request: HostConfirmationRequest): Promise<boolean> {
     // One question at a time: a newer one cancels the unanswered one.
     this.pending?.resolve(false);
@@ -89,10 +125,7 @@ export class HostConfirmations {
 }
 
 /** What to ask about a pairing link, or null when it matches a saved host exactly. */
-function describeLink(
-  offer: ConnectionOffer,
-  savedHosts: HostProfile[],
-): HostConfirmationQuestion | null {
+function describeLink(offer: ConnectionOffer, savedHosts: HostProfile[]): LinkQuestion | null {
   const connection = relayConnectionFromOffer(offer);
   const link = {
     serverId: offer.serverId,

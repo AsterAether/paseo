@@ -2149,6 +2149,11 @@ export const ptBR: TranslationResources = {
         newKeyLabel: "Nova chave",
         replace: "Substituir identidade do host",
       },
+      titleAddedConnection: "Adicionar este endereço a um host salvo?",
+      descriptionAddedConnection:
+        "Este endereço informa que é {{host}}, um host que você já salvou. Nada comprova isso. Se você adicioná-lo, o app o trata como {{host}} e os plugins que você aprovou para {{host}} rodam a partir dele. Adicione somente se este endereço chega à mesma máquina.",
+      endpointLabel: "Endereço",
+      addConnection: "Adicionar conexão",
     },
     connectionMethods: {
       title: "Adicionar conexão",
