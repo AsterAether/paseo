@@ -74,9 +74,7 @@ function install(hash: string) {
 
 beforeEach(() => {
   runBundleSpy.mockReset();
-  runBundleSpy.mockImplementation((installation: { pluginId: string }) =>
-    evaluatedPlugin(installation.pluginId),
-  );
+  runBundleSpy.mockImplementation((id: string) => evaluatedPlugin(id));
   trust = new PluginTrustStore(createMemoryStorage());
   registry = new PluginRegistry({
     localeSource: { getLocale: () => "en", subscribe: () => () => {} },
