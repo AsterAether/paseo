@@ -18,7 +18,12 @@ import Form from "lucide-react-native/icons/form";
 import Link from "lucide-react-native/icons/link";
 import Link2 from "lucide-react-native/icons/link-2";
 import type { HostProfile } from "@/types/host-connection";
-import { useHosts, useHostMutations } from "@/runtime/host-runtime";
+import {
+  HostConnectionDeclinedError,
+  HostIdentityChangedError,
+  useHosts,
+  useHostMutations,
+} from "@/runtime/host-runtime";
 import { buildConnectionFailureCopy } from "@/components/connection-failure-copy";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
@@ -292,6 +297,11 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
       onSaved?.({ profile, serverId, hostname, isNewHost });
       handleClose();
     } catch (error) {
+      if (error instanceof HostConnectionDeclinedError) return;
+      if (error instanceof HostIdentityChangedError) {
+        setErrorMessage(error.message);
+        return;
+      }
       const rejection = getConnectionHelloRejection(error);
       if (rejection) {
         const targetHostName =
