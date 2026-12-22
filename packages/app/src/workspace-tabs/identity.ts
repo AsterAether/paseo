@@ -132,6 +132,7 @@ function pluginTabTargetsEqual(
   if (
     left.pluginId !== right.pluginId ||
     left.panelId !== right.panelId ||
+    left.pluginServerId !== right.pluginServerId ||
     left.context !== right.context ||
     left.identityKey !== right.identityKey
   ) {
@@ -240,7 +241,10 @@ export function buildDeterministicWorkspaceTabId(target: WorkspaceTabTarget): st
     return target.kind;
   }
   if (target.kind === "plugin") {
-    const identity = `${target.pluginId.length}_${target.pluginId}_${target.panelId.length}_${target.panelId}`;
+    const owner = target.pluginServerId
+      ? `_${target.pluginServerId.length}_${target.pluginServerId}`
+      : "";
+    const identity = `${target.pluginId.length}_${target.pluginId}_${target.panelId.length}_${target.panelId}${owner}`;
     if (target.identityKey !== undefined) {
       return `plugin_key_${target.context}_${identity}_${target.identityKey.length}_${target.identityKey}`;
     }
@@ -274,6 +278,8 @@ function normalizePluginTabTarget(
   const pluginId = trimNonEmpty(value.pluginId);
   const panelId = trimNonEmpty(value.panelId);
   if (!pluginId || !panelId) return null;
+  const pluginServerId = trimNonEmpty(value.pluginServerId);
+  const owner = pluginServerId ? { pluginServerId } : {};
   const identityKey = typeof value.identityKey === "string" ? value.identityKey : undefined;
   if (value.context === "workspace") {
     const params = normalizePluginTargetParams(value.params, false);
@@ -281,6 +287,7 @@ function normalizePluginTabTarget(
       kind: "plugin",
       pluginId,
       panelId,
+      ...owner,
       context: "workspace",
       ...(params ? { params } : {}),
       ...(identityKey !== undefined ? { identityKey } : {}),
@@ -293,6 +300,7 @@ function normalizePluginTabTarget(
     kind: "plugin",
     pluginId,
     panelId,
+    ...owner,
     context: "agent",
     agentId,
     ...(params ? { params } : {}),
