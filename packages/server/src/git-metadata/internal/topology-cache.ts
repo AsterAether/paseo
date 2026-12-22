@@ -151,6 +151,11 @@ function isNotGitRepositoryError(error: unknown): boolean {
   return error instanceof Error && /not a git repository/i.test(error.message);
 }
 
+/** Git answering from a bare repository's context, as at a worktree holder. */
+function isOutsideWorkTreeError(error: unknown): boolean {
+  return error instanceof Error && /must be run in a work tree/i.test(error.message);
+}
+
 /**
  * Checks whether any external relocating env var (including external `GIT_CEILING_DIRECTORIES`)
  * makes cached topology discovery unsafe.
@@ -316,7 +321,7 @@ async function runColdRevParseTopology(
       commonDir: ownRetainedString(commonDir),
     };
   } catch (error) {
-    if (!isNotGitRepositoryError(error)) {
+    if (!isNotGitRepositoryError(error) && !isOutsideWorkTreeError(error)) {
       logger?.warn(
         { err: error, cwd },
         "Git worktree discovery failed; treating directory as non-Git",
